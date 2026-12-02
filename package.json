@@ -47,8 +47,10 @@
   },
   "dependencies": {
     "@bitwarden/cli": "2026.11.1",
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
+    "quickjs-emscripten-core": "^0.32.0",
     "zod": "^4.6.7"
   },
   "overrides": {

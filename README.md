@@ -140,6 +140,9 @@ Common locations:
   Bitwarden item types, folders, organization collections, attachments, and Sends
 - **Shared HTTP mode** - one long-running service can front multiple vault hosts
   or identities through per-request `X-BW-*` headers
+- **Code Mode** - optional single `execute` tool that runs model-written
+  JavaScript against a typed vault API in a QuickJS sandbox, so multi-step
+  tasks take one tool call and intermediate data stays out of the context
 - **Text-only client support** - safe identifiers are mirrored into text output
   for MCP hosts that ignore `structuredContent`
 - **Vaultwarden-first CI** - the integration suite exercises real local
@@ -295,6 +298,10 @@ you expose it.
 - **Use no-reveal mode for untrusted agent contexts** - `NOREVEAL=true` or
   `KEYCHAIN_NOREVEAL=true` overrides explicit reveals, blocks attachment
   downloads and Send content reads, and limits owned Send results to metadata
+- **Combine Code Mode with read-only mode for untrusted agents** - one
+  `execute` call can run many vault operations, so a host that asks approval
+  per tool call shows one approval for the whole script (see
+  [Code Mode](#code-mode))
 - **Keep debug logs off in production** - do not enable `KEYCHAIN_DEBUG_BW` or
   `KEYCHAIN_DEBUG_HTTP` unless actively troubleshooting
 - **Restrict profile storage** - protect `KEYCHAIN_BW_HOME_ROOT`, which stores
@@ -315,25 +322,30 @@ metadata is appropriate for the client.
 
 ## Configuration
 
-| Variable                             | Default               | Purpose                                                      |
-| ------------------------------------ | --------------------- | ------------------------------------------------------------ |
-| `PORT`                               | `3005`                | HTTP listen port                                             |
-| `WARDEN_MCP_HOST`                    | all interfaces        | HTTP bind host                                               |
-| `WARDEN_MCP_STDIO`                   | `false`               | force stdio mode without `--stdio`                           |
-| `MCP_APP_NAME`                       | `keychain-mcp`        | advertised MCP server name                                   |
-| `TOOL_PREFIX`                        | `keychain`            | public tool namespace                                        |
-| `TOOL_SEPARATOR`                     | `_`                   | public tool separator; set `.` for legacy clients            |
-| `KEYCHAIN_BW_HOME_ROOT`              | `${HOME}/bw-profiles` | root for per-profile `bw` state                              |
-| `KEYCHAIN_ALLOW_ENV_FALLBACK`        | `false`               | allow HTTP calls to inherit server `BW_*` env                |
-| `KEYCHAIN_SYNC_ON_WRITE`             | `true`                | run `bw sync` before write operations                        |
-| `READONLY` / `KEYCHAIN_READONLY`     | `false`               | hide and reject mutating tools                               |
-| `NOREVEAL` / `KEYCHAIN_NOREVEAL`     | `false`               | suppress reveals and block attachment and Send content reads |
-| `KEYCHAIN_TEXT_COMPAT_MODE`          | unset                 | set `structured_json` for text-only clients                  |
-| `KEYCHAIN_SESSION_MAX_COUNT`         | `32`                  | max tracked HTTP sessions                                    |
-| `KEYCHAIN_SESSION_TTL_MS`            | `900000`              | inactive session TTL                                         |
-| `KEYCHAIN_SESSION_SWEEP_INTERVAL_MS` | `60000`               | session cleanup interval                                     |
-| `KEYCHAIN_MAX_HEAP_USED_MB`          | `1536`                | memory fuse; set `0` to disable                              |
-| `KEYCHAIN_METRICS_LOG_INTERVAL_MS`   | `0`                   | periodic metrics logging; `0` disables                       |
+| Variable                              | Default               | Purpose                                                      |
+| ------------------------------------- | --------------------- | ------------------------------------------------------------ |
+| `PORT`                                | `3005`                | HTTP listen port                                             |
+| `WARDEN_MCP_HOST`                     | all interfaces        | HTTP bind host                                               |
+| `WARDEN_MCP_STDIO`                    | `false`               | force stdio mode without `--stdio`                           |
+| `MCP_APP_NAME`                        | `keychain-mcp`        | advertised MCP server name                                   |
+| `TOOL_PREFIX`                         | `keychain`            | public tool namespace                                        |
+| `TOOL_SEPARATOR`                      | `_`                   | public tool separator; set `.` for legacy clients            |
+| `KEYCHAIN_BW_HOME_ROOT`               | `${HOME}/bw-profiles` | root for per-profile `bw` state                              |
+| `KEYCHAIN_ALLOW_ENV_FALLBACK`         | `false`               | allow HTTP calls to inherit server `BW_*` env                |
+| `KEYCHAIN_SYNC_ON_WRITE`              | `true`                | run `bw sync` before write operations                        |
+| `READONLY` / `KEYCHAIN_READONLY`      | `false`               | hide and reject mutating tools                               |
+| `NOREVEAL` / `KEYCHAIN_NOREVEAL`      | `false`               | suppress reveals and block attachment and Send content reads |
+| `KEYCHAIN_TEXT_COMPAT_MODE`           | unset                 | set `structured_json` for text-only clients                  |
+| `KEYCHAIN_CODE_MODE`                  | `off`                 | `on` adds Code Mode tools; `only` exposes only Code Mode     |
+| `KEYCHAIN_CODE_MODE_TIMEOUT_MS`       | `120000`              | wall-clock limit for one `execute` run                       |
+| `KEYCHAIN_CODE_MODE_MAX_CALLS`        | `100`                 | max vault API calls in one `execute` run                     |
+| `KEYCHAIN_CODE_MODE_MEMORY_MB`        | `64`                  | sandbox heap limit                                           |
+| `KEYCHAIN_CODE_MODE_MAX_OUTPUT_CHARS` | `24000`               | max characters of result and of console output per run       |
+| `KEYCHAIN_SESSION_MAX_COUNT`          | `32`                  | max tracked HTTP sessions                                    |
+| `KEYCHAIN_SESSION_TTL_MS`             | `900000`              | inactive session TTL                                         |
+| `KEYCHAIN_SESSION_SWEEP_INTERVAL_MS`  | `60000`               | session cleanup interval                                     |
+| `KEYCHAIN_MAX_HEAP_USED_MB`           | `1536`                | memory fuse; set `0` to disable                              |
+| `KEYCHAIN_METRICS_LOG_INTERVAL_MS`    | `0`                   | periodic metrics logging; `0` disables                       |
 
 `KEYCHAIN_TEXT_COMPAT_MODE=structured_json` mirrors supported
 `structuredContent` into plain text. That helps MCP clients that only pass
@@ -387,6 +399,72 @@ Notes:
   requests for Send text, and all `keychain_receive` calls are blocked.
 - Ambiguous login lookups return `AMBIGUOUS_LOOKUP` with visible candidate ids;
   retry with the exact item id
+
+## Code Mode
+
+Code Mode applies the
+[Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/) pattern. Models
+write code against a typed API more reliably than they chain many tool calls.
+With direct tool calls, every intermediate result goes back through the model.
+With Code Mode, the model sends one script, and only the script's return value
+and `console.log()` output come back.
+
+Enable it with `KEYCHAIN_CODE_MODE`:
+
+| Value           | Advertised tools                                             |
+| --------------- | ------------------------------------------------------------ |
+| `off` (default) | the classic `keychain_*` tools                               |
+| `on`            | the classic tools plus `keychain_execute` and `keychain_api` |
+| `only`          | only `keychain_execute` and `keychain_api`                   |
+
+With `only`, the tool catalog sent to the model drops from about 58,000 to about
+7,400 characters. The full TypeScript API (about 40,000 characters) is loaded
+only on request, one function at a time if needed.
+
+- `keychain_api` returns TypeScript declarations for the `vault` global. Pass
+  `functions: ["search_items"]` or `search: "folder"` to limit the output.
+- `keychain_execute` runs an async arrow function. Every classic tool is a
+  method of `vault` with the same input object, for example
+  `vault.search_items({ text: 'github' })`. A method returns the tool's
+  structured result. A failed call throws an `Error` named `ToolError`.
+
+Example: find reused passwords without sending one password to the model.
+
+```js
+async () => {
+  const { results } = await vault.search_items({ type: 'login' });
+  const byPassword = new Map();
+  for (const item of results) {
+    const { result } = await vault.get_password({
+      term: item.id,
+      reveal: true,
+    });
+    if (!result.revealed) continue; // NOREVEAL is on
+    const names = byPassword.get(result.value) ?? [];
+    byPassword.set(result.value, [...names, item.name]);
+  }
+  return [...byPassword.values()].filter((names) => names.length > 1);
+};
+```
+
+Sandbox and policy rules:
+
+- The code runs in a QuickJS WebAssembly instance created for each run. It has
+  no network, filesystem, process, timers, `require` or `import`.
+- Values cross the sandbox boundary as JSON only. The sandbox never receives
+  `X-BW-*` credentials, `BW_SESSION` or server environment variables.
+- Each `vault` method calls the same handler as the classic tool. Zod
+  validation, `READONLY`, `NOREVEAL` and redaction apply without change.
+- With `READONLY`, write methods do not exist in the sandbox, and
+  `keychain_execute` is annotated read-only. Otherwise it is annotated
+  destructive, so hosts that honor annotations ask for approval.
+- Limits: `KEYCHAIN_CODE_MODE_TIMEOUT_MS`, `KEYCHAIN_CODE_MODE_MAX_CALLS`,
+  `KEYCHAIN_CODE_MODE_MEMORY_MB` and `KEYCHAIN_CODE_MODE_MAX_OUTPUT_CHARS`.
+  The client's cancel signal also stops a run. A vault call that is already
+  running when a run stops still completes.
+- A secret that the code returns or logs reaches the model, exactly like a
+  `reveal: true` tool result. Use `NOREVEAL=true` when the agent must never see
+  secret values.
 
 ## Local Development
 
