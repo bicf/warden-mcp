@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.82](https://github.com/bicf/warden-mcp/compare/v0.2.81...v0.2.82) (2026-12-02)
+
+
+### Features
+
+* add Code Mode execute and api tools ([98057a3](https://github.com/bicf/warden-mcp/commit/98057a3357a23804db519fcc8b54984f3501091f))
+
 ## [0.2.81](https://github.com/icoretech/warden-mcp/compare/v0.2.80...v0.2.81) (2026-11-27)
 
 
