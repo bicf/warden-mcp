@@ -98,6 +98,8 @@ services:
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
       # Faster integration tests; create/update already force server-side writes.
       KEYCHAIN_SYNC_ON_WRITE: "false"
+      # Pass the host setting through; "off" keeps the classic tool list.
+      KEYCHAIN_CODE_MODE: "${KEYCHAIN_CODE_MODE:-off}"
     # Dev-only: allow npm to write to the node-modules volume.
     user: "0:0"
     depends_on:
@@ -123,6 +125,8 @@ services:
       BW_HOST: https://vaultwarden-https
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
       KEYCHAIN_SYNC_ON_WRITE: "false"
+      # Pass the host setting through; "off" keeps the classic tool list.
+      KEYCHAIN_CODE_MODE: "${KEYCHAIN_CODE_MODE:-off}"
       KEYCHAIN_INTEGRATION_PROFILE: auth-smoke
     user: "0:0"
     depends_on:
