@@ -4,6 +4,13 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
+  type CodeModeTool,
+  codeModeLimitsFromEnv,
+  codeModeToolFromRegistration,
+  parseCodeModeSetting,
+  registerCodeModeTools,
+} from '../codemode/codeMode.js';
+import {
   AmbiguousLoginLookupError,
   type KeychainSdk,
 } from '../sdk/keychainSdk.js';
@@ -52,8 +59,17 @@ export function registerTools(server: McpServer, deps: RegisterToolsDeps) {
       return undefined;
     }
 
+    if (codeMode !== 'off') {
+      const tool = codeModeToolFromRegistration(publicName, publicPrefix, args);
+      if (tool) codeModeTools.push(tool);
+      // In exclusive Code Mode the classic tools exist only inside the sandbox.
+      if (codeMode === 'only') return undefined;
+    }
+
     return rawRegisterTool(publicName, ...args);
   }) as McpServer['registerTool'];
+  const codeMode = parseCodeModeSetting(process.env.KEYCHAIN_CODE_MODE);
+  const codeModeTools: CodeModeTool[] = [];
 
   function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
@@ -2559,4 +2575,15 @@ export function registerTools(server: McpServer, deps: RegisterToolsDeps) {
       };
     },
   );
+
+  if (codeMode !== 'off') {
+    registerCodeModeTools({
+      tools: codeModeTools,
+      register: rawRegisterTool,
+      publicPrefix,
+      isReadOnly,
+      isNoReveal,
+      limits: codeModeLimitsFromEnv(),
+    });
+  }
 }
